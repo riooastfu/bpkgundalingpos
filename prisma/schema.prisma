@@ -1,0 +1,260 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// =========================================================
+// ENUMS
+// =========================================================
+
+enum UserRole {
+  ADMIN
+  CASHIER
+  KITCHEN
+}
+
+enum TableStatus {
+  AVAILABLE
+  OCCUPIED
+  DISABLED
+}
+
+enum SessionStatus {
+  OPEN
+  PAID
+  CANCELLED
+}
+
+enum OrderSource {
+  QR_CUSTOMER
+  CASHIER_MANUAL
+}
+
+enum OrderStatus {
+  PENDING
+  PROCESSING
+  SERVED
+  CANCELLED
+}
+
+enum OrderItemStatus {
+  ACTIVE
+  CANCELLED
+}
+
+enum ShiftStatus {
+  OPEN
+  CLOSED
+}
+
+enum PaymentMethod {
+  CASH
+  QRIS
+  DEBIT_EDC
+  TRANSFER
+}
+
+enum PaymentStatus {
+  PAID
+  VOID
+}
+
+// =========================================================
+// MODELS
+// =========================================================
+
+model User {
+  id           String   @id @default(cuid())
+  authId       String?  @unique // UUID opsional dari Supabase Auth
+  name         String
+  email        String   @unique
+  passwordHash String?  // Hash kata sandi login staf
+  pin          String?  // PIN 4-6 digit untuk login cepat kasir/admin
+  role         UserRole @default(CASHIER)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  shifts        Shift[]
+  createdOrders Order[]   @relation("OrderCreatedBy")
+  payments      Payment[]
+
+  @@index([role, isActive])
+  @@map("users")
+}
+
+model Table {
+  id          String      @id @default(cuid())
+  tableNumber String      @unique // Contoh: "01", "05", "VIP1"
+  name        String      // Contoh: "Meja 05"
+  tableToken  String      @unique @default(cuid()) // Token unik untuk URL QR (/meja/[tableToken])
+  capacity    Int         @default(4)
+  isActive    Boolean     @default(true)
+  status      TableStatus @default(AVAILABLE)
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  sessions TableSession[]
+  orders   Order[]
+
+  @@index([isActive, status])
+  @@map("tables")
+}
+
+model Category {
+  id        String   @id @default(cuid())
+  name      String   // Contoh: "Paket BPK", "Lauk Pauk", "Sayur & Kuah"
+  slug      String   @unique
+  sortOrder Int      @default(0)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  products Product[]
+
+  @@index([isActive, sortOrder])
+  @@map("categories")
+}
+
+model Product {
+  id          String   @id @default(cuid())
+  categoryId  String
+  name        String
+  description String?
+  price       Int      // Harga dalam Rupiah (integer)
+  imageUrl    String?
+  isAvailable Boolean  @default(true)
+  notePresets String[] @default([]) // Preset catatan cepat: ["Pedas", "Pisah Kuah", "Bagian Samcan"]
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  category   Category    @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  orderItems OrderItem[]
+
+  @@index([categoryId, isAvailable, sortOrder])
+  @@map("products")
+}
+
+/// Representasi Open Bill satu sesi makan di meja.
+/// Repeat order dari HP pelanggan atau kasir akan masuk ke TableSession OPEN yang sama
+/// sampai tagihan dilunasi (PAID) di kasir.
+model TableSession {
+  id           String        @id @default(cuid())
+  sessionCode  String        @unique // Contoh: "BILL-20261128-0501"
+  sessionToken String?       @unique // Token dinamis unik per sesi untuk QR Meja
+  tableId      String
+  status      SessionStatus @default(OPEN)
+  totalAmount Int           @default(0) // Akumulasi subtotal seluruh item ACTIVE
+  openedAt    DateTime      @default(now())
+  closedAt    DateTime?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  table    Table     @relation(fields: [tableId], references: [id], onDelete: Restrict)
+  orders   Order[]
+  payments Payment[]
+
+  @@index([tableId, status])
+  @@index([status, openedAt])
+  @@map("table_sessions")
+}
+
+/// Setiap pengiriman pesanan (checkout keranjang) membuat 1 Order baru
+/// yang terhubung ke TableSession aktif meja tersebut.
+model Order {
+  id          String      @id @default(cuid())
+  orderNumber String      @unique // Contoh: "ORD-20261128-0014"
+  sessionId   String
+  tableId     String
+  source      OrderSource @default(QR_CUSTOMER)
+  status      OrderStatus @default(PENDING)
+  subtotal    Int         @default(0)
+  notes       String?
+  createdById String?     // Diisi jika source = CASHIER_MANUAL
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  session   TableSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  table     Table        @relation(fields: [tableId], references: [id], onDelete: Restrict)
+  createdBy User?        @relation("OrderCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  items     OrderItem[]
+
+  @@index([sessionId, status])
+  @@index([tableId, createdAt])
+  @@index([status, createdAt])
+  @@map("orders")
+}
+
+model OrderItem {
+  id          String          @id @default(cuid())
+  orderId     String
+  productId   String
+  productName String          // Snapshot nama menu saat dipesan
+  unitPrice   Int             // Snapshot harga satuan saat dipesan
+  quantity    Int
+  subtotal    Int             // unitPrice * quantity
+  notes       String?         // Contoh: "Pedas, Bagian Samcan, Pisah Kuah"
+  status      OrderItemStatus @default(ACTIVE)
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  order   Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@index([orderId, status])
+  @@index([productId])
+  @@map("order_items")
+}
+
+/// Manajemen Shift Kasir (Cash Drawer Reconciliation)
+model Shift {
+  id           String      @id @default(cuid())
+  userId       String
+  openAmount   Int         // Modal awal laci kasir saat buka shift
+  closeAmount  Int?        // Uang fisik aktual yang dihitung saat tutup shift
+  expectedCash Int?        // openAmount + total pembayaran CASH saat tutup shift
+  cashVariance Int?        // closeAmount - expectedCash
+  status       ShiftStatus @default(OPEN)
+  notes        String?
+  createdAt    DateTime    @default(now())
+  closedAt     DateTime?
+  updatedAt    DateTime    @updatedAt
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+  payments Payment[]
+
+  @@index([userId, status])
+  @@index([status, createdAt])
+  @@map("shifts")
+}
+
+model Payment {
+  id              String        @id @default(cuid())
+  sessionId       String
+  shiftId         String
+  cashierId       String
+  method          PaymentMethod
+  amountDue       Int           // Total tagihan yang harus dibayar
+  amountPaid      Int           // Nominal uang diterima / dibayar
+  changeAmount    Int           @default(0) // Kembalian (untuk CASH)
+  referenceNumber String?       // Nomor referensi QRIS / EDC / Transfer
+  status          PaymentStatus @default(PAID)
+  paidAt          DateTime      @default(now())
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  session TableSession @relation(fields: [sessionId], references: [id], onDelete: Restrict)
+  shift   Shift        @relation(fields: [shiftId], references: [id], onDelete: Restrict)
+  cashier User         @relation(fields: [cashierId], references: [id], onDelete: Restrict)
+
+  @@index([sessionId])
+  @@index([shiftId, method, status])
+  @@index([paidAt])
+  @@map("payments")
+}

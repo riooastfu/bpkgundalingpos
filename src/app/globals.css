@@ -1,26 +1,95 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #fafaf9;
+  --foreground: #1c1917;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+  --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-geist-sans), system-ui, -apple-system, sans-serif;
+}
+
+/* Hide scrollbars nicely for horizontal category pills */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* =========================================================
+ * Thermal Printer (58mm/80mm) & QR Card Print CSS
+ * ========================================================= */
+@media print {
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  /* Mode 1: Cetak Struk Thermal / KOT dari /kasir */
+  body:not(.printing-qr) * {
+    visibility: hidden;
+  }
+
+  body:not(.printing-qr) #thermal-print-area,
+  body:not(.printing-qr) #thermal-print-area * {
+    visibility: visible !important;
+  }
+
+  body:not(.printing-qr) #thermal-print-area {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 76mm;
+    font-family: "Courier New", Courier, monospace !important;
+    font-size: 11px !important;
+    line-height: 1.35 !important;
+    color: #000000 !important;
+    background: #ffffff !important;
+    padding: 2mm !important;
+  }
+
+  body:not(.printing-qr) #thermal-print-area.paper-58mm {
+    width: 54mm !important;
+    font-size: 10px !important;
+  }
+
+  /* Mode 2: Cetak Kartu QR Code Meja dari /admin/tables */
+  body.printing-qr * {
+    visibility: hidden;
+  }
+
+  body.printing-qr #qr-print-area,
+  body.printing-qr #qr-print-area * {
+    visibility: visible !important;
+  }
+
+  body.printing-qr #qr-print-area {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12mm;
+    padding: 8mm;
+    background: #ffffff !important;
+  }
+
+  .qr-card-item {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
 }
