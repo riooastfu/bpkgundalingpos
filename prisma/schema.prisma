@@ -64,6 +64,13 @@ enum PaymentStatus {
   VOID
 }
 
+enum StockMovementType {
+  IN
+  OUT_ORDER
+  ADJUSTMENT
+  WASTE
+}
+
 // =========================================================
 // MODELS
 // =========================================================
@@ -134,8 +141,9 @@ model Product {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  category   Category    @relation(fields: [categoryId], references: [id], onDelete: Restrict)
-  orderItems OrderItem[]
+  category    Category     @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  orderItems  OrderItem[]
+  recipeItems RecipeItem[]
 
   @@index([categoryId, isAvailable, sortOrder])
   @@map("products")
@@ -257,4 +265,61 @@ model Payment {
   @@index([shiftId, method, status])
   @@index([paidAt])
   @@map("payments")
+}
+
+// =========================================================
+// INVENTORY, RESEP & PERGERAKAN STOK
+// =========================================================
+
+model Ingredient {
+  id           String   @id @default(cuid())
+  name         String   @unique
+  unit         String   // Contoh: "gram", "ml", "pcs", "porsi"
+  currentStock Float    @default(0)
+  minStock     Float    @default(0) // Batas stok minimum untuk low-stock alert
+  costPerUnit  Int      @default(0) // Harga pokok per satuan (Rupiah)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  recipeItems RecipeItem[]
+  movements   StockMovement[]
+
+  @@index([isActive, name])
+  @@map("ingredients")
+}
+
+model RecipeItem {
+  id           String   @id @default(cuid())
+  productId    String
+  ingredientId String
+  quantity     Float    // Jumlah bahan yang dipakai per 1 porsi menu
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  product    Product    @relation(fields: [productId], references: [id], onDelete: Cascade)
+  ingredient Ingredient @relation(fields: [ingredientId], references: [id], onDelete: Restrict)
+
+  @@unique([productId, ingredientId])
+  @@index([productId])
+  @@index([ingredientId])
+  @@map("recipe_items")
+}
+
+model StockMovement {
+  id             String            @id @default(cuid())
+  ingredientId   String
+  type           StockMovementType
+  quantityChange Float             // Positif = masuk/kembali, Negatif = keluar/terpakai/terbuang
+  stockBefore    Float
+  stockAfter     Float
+  referenceId    String?           // ID Order atau referensi terkait
+  notes          String?
+  createdAt      DateTime          @default(now())
+
+  ingredient Ingredient @relation(fields: [ingredientId], references: [id], onDelete: Cascade)
+
+  @@index([ingredientId, createdAt])
+  @@index([type, createdAt])
+  @@map("stock_movements")
 }

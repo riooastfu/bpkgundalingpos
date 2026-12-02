@@ -1,5 +1,10 @@
 import crypto from "node:crypto";
 import { prisma } from "@/lib/prisma";
+import {
+  adjustStockForOrderItemDeltaTx,
+  deductStockForOrderTx,
+  restoreStockForCancelledOrderTx,
+} from "@/lib/inventory-service";
 
 function generateSessionToken(tableNumber: string): string {
   const rand = crypto.randomBytes(4).toString("hex");
@@ -13,7 +18,9 @@ import type {
   OrderDTO,
   OrderStatus,
   PaymentMethod,
+  PeakHourBucketDTO,
   ProductDTO,
+  ProfitLossSummaryDTO,
   ReceiptData,
   ShiftDTO,
   TableOverviewDTO,
@@ -990,6 +997,15 @@ export async function createTableOrder(input: CreateOrderInput): Promise<{
       include: { items: true },
     });
 
+    await deductStockForOrderTx(tx, {
+      orderId: createdOrder.id,
+      orderNumber: createdOrder.orderNumber,
+      items: orderItemsData.map((i) => ({
+        productId: i.productId,
+        quantity: i.quantity,
+      })),
+    });
+
     const updatedSession = await tx.tableSession.update({
       where: { id: session.id },
       data: { totalAmount: { increment: orderSubtotal } },
@@ -1372,9 +1388,32 @@ export async function updateOrderStatus(orderId: string, status: OrderStatus) {
     throw new Error("Order tidak ditemukan.");
   }
 
-  return prisma.order.update({
-    where: { id: orderId },
-    data: { status },
+  return prisma.$transaction(async (tx) => {
+    const existing = await tx.order.findUnique({
+      where: { id: orderId },
+      include: { items: { where: { status: "ACTIVE" } } },
+    });
+    if (!existing) {
+      throw new Error("Order tidak ditemukan.");
+    }
+
+    const updated = await tx.order.update({
+      where: { id: orderId },
+      data: { status },
+    });
+
+    if (existing.status !== "CANCELLED" && status === "CANCELLED") {
+      await restoreStockForCancelledOrderTx(tx, {
+        orderId: existing.id,
+        orderNumber: existing.orderNumber,
+        items: existing.items.map((i) => ({
+          productId: i.productId,
+          quantity: i.quantity,
+        })),
+      });
+    }
+
+    return updated;
   });
 }
 
@@ -1414,7 +1453,11 @@ export async function updateOrderItemQuantity(
     });
     if (!item) throw new Error("Item pesanan tidak ditemukan.");
 
-    if (quantity <= 0) {
+    const oldQty = item.status === "ACTIVE" ? item.quantity : 0;
+    const nextQty = quantity <= 0 ? 0 : Math.floor(quantity);
+    const deltaQty = nextQty - oldQty;
+
+    if (nextQty <= 0) {
       await tx.orderItem.update({
         where: { id: itemId },
         data: { status: "CANCELLED", quantity: 0, subtotal: 0 },
@@ -1424,10 +1467,19 @@ export async function updateOrderItemQuantity(
         where: { id: itemId },
         data: {
           status: "ACTIVE",
-          quantity,
-          subtotal: item.unitPrice * quantity,
+          quantity: nextQty,
+          subtotal: item.unitPrice * nextQty,
           notes: notes !== undefined ? notes.trim() || null : item.notes,
         },
+      });
+    }
+
+    if (deltaQty !== 0 && item.order.status !== "CANCELLED") {
+      await adjustStockForOrderItemDeltaTx(tx, {
+        orderId: item.orderId,
+        orderNumber: item.order.orderNumber,
+        productId: item.productId,
+        deltaQuantity: deltaQty,
       });
     }
 
@@ -2169,6 +2221,39 @@ export async function toggleProductAvailability(
 // ADMIN: LAPORAN & ANALYTICS
 // =========================================================
 
+function getWibHour(dateInput: Date | string): number {
+  const d = typeof dateInput === "string" ? new Date(dateInput) : dateInput;
+  const hourStr = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Jakarta",
+    hour: "2-digit",
+    hour12: false,
+  }).format(d);
+  const parsed = Number(hourStr);
+  return Number.isNaN(parsed) ? d.getHours() : parsed % 24;
+}
+
+function buildPeakHourBuckets(
+  entries: Array<{ paidAt: Date | string; amountDue: number }>
+): PeakHourBucketDTO[] {
+  const buckets: PeakHourBucketDTO[] = Array.from({ length: 24 }, (_, hour) => ({
+    hour,
+    label: `${String(hour).padStart(2, "0")}:00`,
+    transactionCount: 0,
+    totalRevenue: 0,
+  }));
+
+  for (const entry of entries) {
+    const h = getWibHour(entry.paidAt);
+    const bucket = buckets[h];
+    if (bucket) {
+      bucket.transactionCount += 1;
+      bucket.totalRevenue += entry.amountDue;
+    }
+  }
+
+  return buckets;
+}
+
 export async function getAdminReports(filters?: {
   startDate?: string;
   endDate?: string;
@@ -2244,6 +2329,22 @@ export async function getAdminReports(filters?: {
     const todayRevenue = todayPayments.reduce((s, p) => s + p.amountDue, 0);
     const monthRevenue = monthPayments.reduce((s, p) => s + p.amountDue, 0);
     const filteredRevenue = filteredPayments.reduce((s, p) => s + p.amountDue, 0);
+    const demoQtyCount = filteredPayments.reduce(
+      (s, p) => s + p.items.reduce((acc, i) => acc + i.quantity, 0),
+      0
+    );
+
+    const profitLoss: ProfitLossSummaryDTO = {
+      grossRevenue: filteredRevenue,
+      totalHpp: 0,
+      totalWasteLoss: 0,
+      grossProfit: filteredRevenue,
+      netProfit: filteredRevenue,
+      grossMarginPercent: filteredRevenue > 0 ? 100 : 0,
+      netMarginPercent: filteredRevenue > 0 ? 100 : 0,
+      itemsWithRecipeCount: 0,
+      itemsTotalCount: demoQtyCount,
+    };
 
     return {
       todayRevenue,
@@ -2254,6 +2355,8 @@ export async function getAdminReports(filters?: {
         filteredPayments.length > 0
           ? Math.round(filteredRevenue / filteredPayments.length)
           : 0,
+      profitLoss,
+      peakHours: buildPeakHourBuckets(filteredPayments),
       transactions,
       bestSellers: Array.from(bestSellerMap.values()).sort(
         (a, b) => b.quantitySold - a.quantitySold
@@ -2262,53 +2365,81 @@ export async function getAdminReports(filters?: {
     };
   }
 
-  const [todayAgg, monthAgg, payments, shifts] = await Promise.all([
-    prisma.payment.aggregate({
-      where: { status: "PAID", paidAt: { gte: startOfToday } },
-      _sum: { amountDue: true },
-      _count: true,
-    }),
-    prisma.payment.aggregate({
-      where: { status: "PAID", paidAt: { gte: startOfMonth } },
-      _sum: { amountDue: true },
-      _count: true,
-    }),
-    prisma.payment.findMany({
-      where: {
-        status: "PAID",
-        paidAt: {
-          gte: filterStart ?? undefined,
-          lte: filterEnd ?? undefined,
+  const [todayAgg, monthAgg, payments, shifts, recipeItems, wasteMovements] =
+    await Promise.all([
+      prisma.payment.aggregate({
+        where: { status: "PAID", paidAt: { gte: startOfToday } },
+        _sum: { amountDue: true },
+        _count: true,
+      }),
+      prisma.payment.aggregate({
+        where: { status: "PAID", paidAt: { gte: startOfMonth } },
+        _sum: { amountDue: true },
+        _count: true,
+      }),
+      prisma.payment.findMany({
+        where: {
+          status: "PAID",
+          paidAt: {
+            gte: filterStart ?? undefined,
+            lte: filterEnd ?? undefined,
+          },
+          method:
+            filters?.method && filters.method !== "ALL"
+              ? (filters.method as PaymentMethod)
+              : undefined,
         },
-        method:
-          filters?.method && filters.method !== "ALL"
-            ? (filters.method as PaymentMethod)
-            : undefined,
-      },
-      orderBy: { paidAt: "desc" },
-      take: 200,
-      include: {
-        cashier: true,
-        session: {
-          include: {
-            table: true,
-            orders: {
-              where: { status: { not: "CANCELLED" } },
-              include: { items: { where: { status: "ACTIVE" } } },
+        orderBy: { paidAt: "desc" },
+        take: 200,
+        include: {
+          cashier: true,
+          session: {
+            include: {
+              table: true,
+              orders: {
+                where: { status: { not: "CANCELLED" } },
+                include: { items: { where: { status: "ACTIVE" } } },
+              },
             },
           },
         },
-      },
-    }),
-    prisma.shift.findMany({
-      orderBy: { createdAt: "desc" },
-      take: 30,
-      include: {
-        user: true,
-        payments: { where: { status: "PAID" } },
-      },
-    }),
-  ]);
+      }),
+      prisma.shift.findMany({
+        orderBy: { createdAt: "desc" },
+        take: 30,
+        include: {
+          user: true,
+          payments: { where: { status: "PAID" } },
+        },
+      }),
+      prisma.recipeItem.findMany({
+        include: { ingredient: { select: { costPerUnit: true } } },
+      }),
+      prisma.stockMovement.findMany({
+        where: {
+          type: "WASTE",
+          createdAt: {
+            gte: filterStart ?? undefined,
+            lte: filterEnd ?? undefined,
+          },
+        },
+        include: { ingredient: { select: { costPerUnit: true } } },
+      }),
+    ]);
+
+  // Hitung HPP per produk berdasarkan resep aktif
+  const productHppMap = new Map<string, number>();
+  for (const r of recipeItems) {
+    const cost = r.quantity * r.ingredient.costPerUnit;
+    productHppMap.set(
+      r.productId,
+      (productHppMap.get(r.productId) ?? 0) + cost
+    );
+  }
+
+  let totalHpp = 0;
+  let itemsWithRecipeCount = 0;
+  let itemsTotalCount = 0;
 
   const bestSellerMap = new Map<string, BestSellerItemDTO>();
   const transactions: TransactionHistoryDTO[] = payments.map((p) => {
@@ -2323,6 +2454,13 @@ export async function getAdminReports(filters?: {
         current.quantitySold += i.quantity;
         current.totalRevenue += i.subtotal;
         bestSellerMap.set(i.productId, current);
+
+        itemsTotalCount += i.quantity;
+        const unitHpp = productHppMap.get(i.productId);
+        if (unitHpp !== undefined) {
+          totalHpp += unitHpp * i.quantity;
+          itemsWithRecipeCount += i.quantity;
+        }
 
         return {
           name: i.productName,
@@ -2351,6 +2489,31 @@ export async function getAdminReports(filters?: {
   });
 
   const filteredSum = payments.reduce((s, p) => s + p.amountDue, 0);
+  const roundedHpp = Math.round(totalHpp);
+  const totalWasteLoss = Math.round(
+    wasteMovements.reduce(
+      (sum, m) => sum + Math.abs(m.quantityChange) * m.ingredient.costPerUnit,
+      0
+    )
+  );
+  const grossProfit = filteredSum - roundedHpp;
+  const netProfit = grossProfit - totalWasteLoss;
+
+  const profitLoss: ProfitLossSummaryDTO = {
+    grossRevenue: filteredSum,
+    totalHpp: roundedHpp,
+    totalWasteLoss,
+    grossProfit,
+    netProfit,
+    grossMarginPercent:
+      filteredSum > 0
+        ? Math.round((grossProfit / filteredSum) * 1000) / 10
+        : 0,
+    netMarginPercent:
+      filteredSum > 0 ? Math.round((netProfit / filteredSum) * 1000) / 10 : 0,
+    itemsWithRecipeCount,
+    itemsTotalCount,
+  };
 
   return {
     todayRevenue: todayAgg._sum.amountDue ?? 0,
@@ -2359,6 +2522,8 @@ export async function getAdminReports(filters?: {
     monthTransactions: monthAgg._count,
     averageOrderValue:
       payments.length > 0 ? Math.round(filteredSum / payments.length) : 0,
+    profitLoss,
+    peakHours: buildPeakHourBuckets(payments),
     transactions,
     bestSellers: Array.from(bestSellerMap.values()).sort(
       (a, b) => b.quantitySold - a.quantitySold

@@ -157,13 +157,108 @@ export interface BestSellerItemDTO {
   totalRevenue: number;
 }
 
+export interface ProfitLossSummaryDTO {
+  grossRevenue: number;
+  totalHpp: number;
+  totalWasteLoss: number;
+  grossProfit: number;
+  netProfit: number;
+  grossMarginPercent: number;
+  netMarginPercent: number;
+  itemsWithRecipeCount: number;
+  itemsTotalCount: number;
+}
+
+export interface PeakHourBucketDTO {
+  hour: number;
+  label: string;
+  transactionCount: number;
+  totalRevenue: number;
+}
+
 export interface AdminReportsDTO {
   todayRevenue: number;
   todayTransactions: number;
   monthRevenue: number;
   monthTransactions: number;
   averageOrderValue: number;
+  profitLoss: ProfitLossSummaryDTO;
+  peakHours: PeakHourBucketDTO[];
   transactions: TransactionHistoryDTO[];
   bestSellers: BestSellerItemDTO[];
   shifts: ShiftDTO[];
+}
+
+export type StockMovementType = "IN" | "OUT_ORDER" | "ADJUSTMENT" | "WASTE";
+
+export interface IngredientDTO {
+  id: string;
+  name: string;
+  unit: string;
+  currentStock: number;
+  minStock: number;
+  costPerUnit: number;
+  isActive: boolean;
+  recipeCount?: number;
+}
+
+export interface RecipeItemDTO {
+  id: string;
+  productId: string;
+  ingredientId: string;
+  ingredientName: string;
+  ingredientUnit: string;
+  ingredientCostPerUnit: number;
+  quantity: number;
+}
+
+export interface ProductWithRecipeDTO {
+  id: string;
+  name: string;
+  categoryName: string;
+  price: number;
+  isAvailable: boolean;
+  recipeItems: RecipeItemDTO[];
+  estimatedHpp: number;
+}
+
+export interface StockMovementDTO {
+  id: string;
+  ingredientId: string;
+  ingredientName: string;
+  ingredientUnit: string;
+  type: StockMovementType;
+  quantityChange: number;
+  stockBefore: number;
+  stockAfter: number;
+  referenceId: string | null;
+  notes: string | null;
+  createdAt: string;
+}
+
+export interface LowStockAlertItemDTO {
+  id: string;
+  name: string;
+  unit: string;
+  currentStock: number;
+  minStock: number;
+  status: "OUT" | "LOW";
+}
+
+export interface LowStockSummaryDTO {
+  outOfStockCount: number;
+  lowStockCount: number;
+  totalAlerts: number;
+  items: LowStockAlertItemDTO[];
+}
+
+export interface WasteLogDTO {
+  id: string;
+  ingredientId: string;
+  ingredientName: string;
+  ingredientUnit: string;
+  quantityWasted: number;
+  estimatedLoss: number;
+  notes: string | null;
+  createdAt: string;
 }

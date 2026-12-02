@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -9,6 +9,7 @@ import {
   LayoutDashboard,
   LogOut,
   MonitorSmartphone,
+  Package,
   QrCode,
   UtensilsCrossed,
 } from "lucide-react";
@@ -17,12 +18,29 @@ const NAV_ITEMS = [
   { href: "/admin", label: "Ringkasan", icon: LayoutDashboard },
   { href: "/admin/tables", label: "Meja & QR", icon: QrCode },
   { href: "/admin/menu", label: "Menu & Kategori", icon: UtensilsCrossed },
+  { href: "/admin/inventory", label: "Stok & Resep", icon: Package },
   { href: "/admin/reports", label: "Laporan & Shift", icon: BarChart3 },
 ];
 
 export function AdminShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
+  const [lowStockCount, setLowStockCount] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/admin/inventory/alerts", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && data && typeof data.totalAlerts === "number") {
+          setLowStockCount(data.totalAlerts);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [pathname]);
 
   const handleLogout = async () => {
     await fetch("/api/auth/logout", { method: "POST" });
@@ -68,6 +86,11 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
                 >
                   <Icon className="h-4 w-4" />
                   {item.label}
+                  {item.href === "/admin/inventory" && lowStockCount > 0 && (
+                    <span className="ml-0.5 rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] font-black leading-none text-white">
+                      {lowStockCount}
+                    </span>
+                  )}
                 </Link>
               );
             })}

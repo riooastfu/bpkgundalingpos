@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import Link from "next/link";
 import { connection } from "next/server";
 import {
+  AlertTriangle,
   ArrowRight,
   BarChart3,
   CheckCircle2,
@@ -9,6 +10,7 @@ import {
   Receipt,
   UtensilsCrossed,
 } from "lucide-react";
+import { getLowStockAlerts } from "@/lib/inventory-service";
 import {
   getActiveShift,
   getAdminReports,
@@ -19,12 +21,13 @@ import { formatRupiah } from "@/lib/utils";
 
 async function AdminOverviewLoader() {
   await connection();
-  const [tables, { products, categories }, reports, activeShift] =
+  const [tables, { products, categories }, reports, activeShift, lowStock] =
     await Promise.all([
       getCashierTablesOverview(),
       getMenuCatalog(),
       getAdminReports(),
       getActiveShift(),
+      getLowStockAlerts(),
     ]);
 
   const occupiedTables = tables.filter((t) => t.activeSession !== null).length;
@@ -55,6 +58,67 @@ async function AdminOverviewLoader() {
             : "Belum Ada Shift Kasir Terbuka"}
         </div>
       </div>
+
+      {/* Low-Stock Alert Banner */}
+      {lowStock.totalAlerts > 0 && (
+        <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 sm:p-5 shadow-2xs">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div className="h-9 w-9 rounded-xl bg-amber-500/20 text-amber-800 flex items-center justify-center shrink-0 mt-0.5">
+                <AlertTriangle className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-black text-stone-900">
+                  Peringatan Stok Bahan Baku ({lowStock.totalAlerts} item)
+                </h3>
+                <p className="text-xs text-stone-600 mt-0.5">
+                  {lowStock.outOfStockCount > 0 && (
+                    <span className="font-bold text-red-700">
+                      {lowStock.outOfStockCount} bahan habis
+                    </span>
+                  )}
+                  {lowStock.outOfStockCount > 0 &&
+                    lowStock.lowStockCount > 0 &&
+                    " • "}
+                  {lowStock.lowStockCount > 0 && (
+                    <span className="font-bold text-amber-800">
+                      {lowStock.lowStockCount} bahan menipis
+                    </span>
+                  )}
+                </p>
+                <div className="mt-2.5 flex flex-wrap gap-1.5">
+                  {lowStock.items.slice(0, 6).map((item) => (
+                    <span
+                      key={item.id}
+                      className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold ${
+                        item.status === "OUT"
+                          ? "border-red-200 bg-red-100 text-red-800"
+                          : "border-amber-200 bg-white text-amber-900"
+                      }`}
+                    >
+                      {item.name}: {item.currentStock.toLocaleString("id-ID")}{" "}
+                      {item.unit}
+                    </span>
+                  ))}
+                  {lowStock.items.length > 6 && (
+                    <span className="inline-flex items-center px-2 py-1 text-[11px] font-bold text-stone-600">
+                      +{lowStock.items.length - 6} lainnya
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <Link
+              href="/admin/inventory?filter=low"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-stone-900 px-3.5 py-2 text-xs font-bold text-white hover:bg-stone-800 shrink-0"
+            >
+              Restok Sekarang
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
+        </div>
+      )}
 
       {/* KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

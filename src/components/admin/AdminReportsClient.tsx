@@ -1,7 +1,16 @@
 "use client";
 
-import React, { useState } from "react";
-import { Award, Calendar, Eye, Filter, ReceiptText, Wallet } from "lucide-react";
+import React, { useMemo, useState } from "react";
+import {
+  Award,
+  Calendar,
+  Clock,
+  Eye,
+  Filter,
+  ReceiptText,
+  TrendingUp,
+  Wallet,
+} from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -55,6 +64,22 @@ export function AdminReportsClient({
       setReports(await res.json());
     }
   };
+
+  const peakSummary = useMemo(() => {
+    const buckets = reports.peakHours ?? [];
+    const maxTx = Math.max(0, ...buckets.map((b) => b.transactionCount));
+    const topHours = [...buckets]
+      .filter((b) => b.transactionCount > 0)
+      .sort((a, b) =>
+        b.transactionCount !== a.transactionCount
+          ? b.transactionCount - a.transactionCount
+          : b.totalRevenue - a.totalRevenue
+      )
+      .slice(0, 3);
+    return { maxTx, topHours };
+  }, [reports.peakHours]);
+
+  const pnl = reports.profitLoss;
 
   return (
     <div className="space-y-6">
@@ -160,6 +185,168 @@ export function AdminReportsClient({
           Reset
         </Button>
       </form>
+
+      {/* Laporan Laba Rugi (P&L) */}
+      <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-2xs space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <TrendingUp className="h-4 w-4 text-emerald-600" />
+            <h3 className="text-sm font-extrabold text-stone-900">
+              Laporan Laba Rugi (Estimasi Omzet Bersih)
+            </h3>
+          </div>
+          <span className="text-[11px] font-semibold text-stone-500">
+            Cakupan resep HPP: {pnl.itemsWithRecipeCount} / {pnl.itemsTotalCount}{" "}
+            porsi terjual
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="rounded-xl bg-stone-50 border border-stone-200 p-4">
+            <p className="text-[11px] font-bold uppercase text-stone-500">
+              Omzet Kotor
+            </p>
+            <p className="mt-1.5 text-xl font-black text-stone-900">
+              {formatRupiah(pnl.grossRevenue)}
+            </p>
+            <p className="mt-0.5 text-[11px] text-stone-500">
+              Total pembayaran terfilter
+            </p>
+          </div>
+
+          <div className="rounded-xl bg-stone-50 border border-stone-200 p-4">
+            <p className="text-[11px] font-bold uppercase text-stone-500">
+              Total HPP (Bahan)
+            </p>
+            <p className="mt-1.5 text-xl font-black text-amber-700">
+              -{formatRupiah(pnl.totalHpp)}
+            </p>
+            <p className="mt-0.5 text-[11px] text-stone-500">
+              Laba Kotor: {formatRupiah(pnl.grossProfit)} ({pnl.grossMarginPercent}%)
+            </p>
+          </div>
+
+          <div className="rounded-xl bg-stone-50 border border-stone-200 p-4">
+            <p className="text-[11px] font-bold uppercase text-stone-500">
+              Kerugian Waste
+            </p>
+            <p className="mt-1.5 text-xl font-black text-red-600">
+              -{formatRupiah(pnl.totalWasteLoss)}
+            </p>
+            <p className="mt-0.5 text-[11px] text-stone-500">
+              Bahan baku terbuang pada periode
+            </p>
+          </div>
+
+          <div
+            className={`rounded-xl border p-4 ${
+              pnl.netProfit >= 0
+                ? "bg-emerald-50 border-emerald-200"
+                : "bg-red-50 border-red-200"
+            }`}
+          >
+            <p className="text-[11px] font-bold uppercase text-stone-600">
+              Laba Bersih (Net Profit)
+            </p>
+            <p
+              className={`mt-1.5 text-xl font-black ${
+                pnl.netProfit >= 0 ? "text-emerald-700" : "text-red-700"
+              }`}
+            >
+              {formatRupiah(pnl.netProfit)}
+            </p>
+            <p className="mt-0.5 text-[11px] font-semibold text-stone-600">
+              Margin Bersih: {pnl.netMarginPercent}%
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* Analitik Jam Tersibuk (Peak Hours) */}
+      <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-2xs space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Clock className="h-4 w-4 text-amber-600" />
+            <h3 className="text-sm font-extrabold text-stone-900">
+              Analitik Jam Tersibuk (Peak Hours • WIB)
+            </h3>
+          </div>
+          {peakSummary.topHours.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {peakSummary.topHours.map((h, i) => (
+                <Badge
+                  key={h.hour}
+                  variant={i === 0 ? "warning" : "outline"}
+                >
+                  #{i + 1} {h.label} ({h.transactionCount}x)
+                </Badge>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {peakSummary.maxTx === 0 ? (
+          <p className="text-xs text-stone-500 py-4 text-center">
+            Belum ada data transaksi untuk dianalisis per jam.
+          </p>
+        ) : (
+          <div className="overflow-x-auto pb-1">
+            <div className="min-w-[640px] flex items-end gap-1.5 h-40 pt-4 px-1 border-b border-stone-200">
+              {reports.peakHours.map((bucket) => {
+                const heightPct =
+                  peakSummary.maxTx > 0
+                    ? Math.round(
+                        (bucket.transactionCount / peakSummary.maxTx) * 100
+                      )
+                    : 0;
+                const isPeak =
+                  bucket.transactionCount > 0 &&
+                  bucket.transactionCount === peakSummary.maxTx;
+
+                return (
+                  <div
+                    key={bucket.hour}
+                    className="flex-1 flex flex-col items-center justify-end h-full group relative"
+                    title={`${bucket.label} WIB: ${bucket.transactionCount} transaksi (${formatRupiah(
+                      bucket.totalRevenue
+                    )})`}
+                  >
+                    {bucket.transactionCount > 0 && (
+                      <span className="text-[10px] font-bold text-stone-600 mb-1">
+                        {bucket.transactionCount}
+                      </span>
+                    )}
+                    <div
+                      className={`w-full rounded-t-md transition-all ${
+                        bucket.transactionCount === 0
+                          ? "bg-stone-100 h-1"
+                          : isPeak
+                          ? "bg-amber-500"
+                          : "bg-stone-800/80 group-hover:bg-amber-600"
+                      }`}
+                      style={
+                        bucket.transactionCount > 0
+                          ? { height: `${Math.max(heightPct, 10)}%` }
+                          : undefined
+                      }
+                    />
+                  </div>
+                );
+              })}
+            </div>
+            <div className="min-w-[640px] flex gap-1.5 px-1 pt-1.5">
+              {reports.peakHours.map((bucket) => (
+                <div
+                  key={bucket.hour}
+                  className="flex-1 text-center text-[10px] font-semibold text-stone-400"
+                >
+                  {String(bucket.hour).padStart(2, "0")}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
 
       {/* Grid: Riwayat Transaksi & Menu Terlaris */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">

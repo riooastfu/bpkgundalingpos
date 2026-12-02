@@ -95,7 +95,7 @@ function LoginFormContent() {
                 required
                 value={identifier}
                 onChange={(e) => setIdentifier(e.target.value)}
-                placeholder="admin@bpkgundaling.id / kasir1@bpkgundaling.id"
+                placeholder="Masukkan email"
                 className="pl-9"
               />
             </div>
@@ -140,7 +140,7 @@ function LoginFormContent() {
         </form>
 
         {/* Quick Demo Access */}
-        <div className="rounded-2xl bg-stone-50 border border-stone-200 p-4 space-y-2.5">
+        {/* <div className="rounded-2xl bg-stone-50 border border-stone-200 p-4 space-y-2.5">
           <div className="flex items-center gap-1.5 text-xs font-bold text-stone-700">
             <Lock className="h-3.5 w-3.5 text-amber-600" />
             Akun Demo Cepat (Klik untuk Login)
@@ -181,9 +181,9 @@ function LoginFormContent() {
               </p>
             </button>
           </div>
-        </div>
+        </div> */}
 
-        <div className="pt-2 border-t border-stone-100 flex items-center justify-between text-xs text-stone-500">
+        {/* <div className="pt-2 border-t border-stone-100 flex items-center justify-between text-xs text-stone-500">
           <span>Pelanggan Dine-In?</span>
           <Link
             href="/meja/05"
@@ -192,7 +192,7 @@ function LoginFormContent() {
             <QrCode className="h-3.5 w-3.5" />
             Buka QR Menu Meja 05
           </Link>
-        </div>
+        </div> */}
       </div>
     </div>
   );

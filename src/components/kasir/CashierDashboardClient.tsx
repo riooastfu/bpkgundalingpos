@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  AlertTriangle,
   Bell,
   BellOff,
   Calculator,
@@ -15,6 +16,13 @@ import {
   Volume2,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import {
+  Dialog,
+  DialogBody,
+  DialogFooter,
+  DialogHeader,
+} from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
 import { ThermalReceipt } from "@/components/shared/ThermalReceipt";
 import { ManualOrderModal } from "@/components/kasir/ManualOrderModal";
 import { PaymentModal } from "@/components/kasir/PaymentModal";
@@ -26,6 +34,7 @@ import { POS_REALTIME_CHANNEL, type PosRealtimePayload } from "@/lib/realtime";
 import { formatRupiah, playOrderBell } from "@/lib/utils";
 import { useCashierStore } from "@/store/useCashierStore";
 import type {
+  LowStockSummaryDTO,
   OrderDTO,
   OrderStatus,
   ProductDTO,
@@ -54,6 +63,9 @@ export function CashierDashboardClient({
   const [manualOrderOpen, setManualOrderOpen] = useState(false);
   const [shiftModalOpen, setShiftModalOpen] = useState(false);
   const [incomingAlert, setIncomingAlert] = useState<string | null>(null);
+  const [lowStockAlerts, setLowStockAlerts] =
+    useState<LowStockSummaryDTO | null>(null);
+  const [lowStockModalOpen, setLowStockModalOpen] = useState(false);
 
   // Print state
   const [printState, setPrintState] = useState<{
@@ -93,6 +105,12 @@ export function CashierDashboardClient({
 
   useEffect(() => {
     setActiveShift(initialShift);
+    fetch("/api/kasir/inventory/alerts", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: LowStockSummaryDTO | null) => {
+        if (data) setLowStockAlerts(data);
+      })
+      .catch(() => {});
     if (!selectedTableId && initialTables.length > 0) {
       const firstBusy =
         initialTables.find((t) => t.visualStatus === "NEW_ORDER") ??
@@ -105,9 +123,10 @@ export function CashierDashboardClient({
   const refreshCashierData = useCallback(async () => {
     setIsSyncing(true);
     try {
-      const [tablesRes, shiftRes] = await Promise.all([
+      const [tablesRes, shiftRes, alertsRes] = await Promise.all([
         fetch("/api/kasir/tables", { cache: "no-store" }),
         fetch("/api/kasir/shifts", { cache: "no-store" }),
+        fetch("/api/kasir/inventory/alerts", { cache: "no-store" }),
       ]);
 
       if (tablesRes.ok) {
@@ -130,6 +149,11 @@ export function CashierDashboardClient({
       if (shiftRes.ok) {
         const shiftJson = await shiftRes.json();
         setActiveShift(shiftJson.shift ?? null);
+      }
+
+      if (alertsRes.ok) {
+        const alertsJson: LowStockSummaryDTO = await alertsRes.json();
+        setLowStockAlerts(alertsJson);
       }
     } finally {
       setIsSyncing(false);
@@ -284,6 +308,18 @@ export function CashierDashboardClient({
           </div>
 
           <div className="flex items-center flex-wrap gap-2">
+            {/* Low-Stock Alert Indicator */}
+            {lowStockAlerts && lowStockAlerts.totalAlerts > 0 && (
+              <button
+                type="button"
+                onClick={() => setLowStockModalOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/60 bg-amber-500/20 px-3 py-2 text-xs font-bold text-amber-200 hover:bg-amber-500/30 cursor-pointer"
+              >
+                <AlertTriangle className="h-4 w-4 text-amber-400" />
+                Stok Menipis ({lowStockAlerts.totalAlerts})
+              </button>
+            )}
+
             {/* Shift Indicator */}
             <button
               type="button"
@@ -518,6 +554,48 @@ export function CashierDashboardClient({
           refreshCashierData();
         }}
       />
+
+      {/* Modal Peringatan Stok Menipis */}
+      <Dialog open={lowStockModalOpen} onOpenChange={setLowStockModalOpen}>
+        <DialogHeader onClose={() => setLowStockModalOpen(false)}>
+          Peringatan Stok Bahan Baku
+        </DialogHeader>
+        <DialogBody className="space-y-2.5 max-h-80 overflow-y-auto">
+          {lowStockAlerts?.items.map((item) => (
+            <div
+              key={item.id}
+              className="flex items-center justify-between rounded-xl border border-stone-200 px-3 py-2.5 text-xs"
+            >
+              <div>
+                <p className="font-bold text-stone-900">{item.name}</p>
+                <p className="text-stone-500">
+                  Batas minimum: {item.minStock.toLocaleString("id-ID")}{" "}
+                  {item.unit}
+                </p>
+              </div>
+              <div className="text-right">
+                <Badge
+                  variant={item.status === "OUT" ? "destructive" : "warning"}
+                >
+                  {item.status === "OUT" ? "Habis" : "Menipis"}
+                </Badge>
+                <p className="font-extrabold text-stone-900 mt-1">
+                  {item.currentStock.toLocaleString("id-ID")} {item.unit}
+                </p>
+              </div>
+            </div>
+          ))}
+        </DialogBody>
+        <DialogFooter>
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => setLowStockModalOpen(false)}
+          >
+            Tutup
+          </Button>
+        </DialogFooter>
+      </Dialog>
 
       {/* Hidden Thermal Print Container (58mm / 80mm) */}
       <ThermalReceipt
